@@ -1,5 +1,5 @@
 // Network first so updates arrive; the saved copy is used when offline.
-const CACHE='tsp-v1';
+const CACHE='tsp-v5';
 const FILES=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png',
 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'];

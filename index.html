@@ -44,6 +44,10 @@ th:first-child,td:first-child{text-align:left;position:sticky;left:0}td:first-ch
 .msg{border-radius:8px;border-left:4px solid currentColor;padding:9px 12px;margin:0 0 10px;font-size:14px}.warn{background:var(--warn);color:var(--warnink)}.bad{background:var(--bad);color:var(--badink)}.ok{background:var(--ok);color:var(--okink)}
 .kpi{font:700 27px/1.2 var(--disp);color:var(--ac);text-wrap:balance}code{font-size:12.5px;overflow-wrap:anywhere}li{margin-bottom:6px}
 footer{border-top:1px solid var(--line);color:var(--mut);font-size:12.5px}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:0 14px;align-items:start}
+.bar-row{margin-bottom:10px}.bar-label{display:flex;justify-content:space-between;gap:10px;font-size:13px;font-variant-numeric:tabular-nums}
+.bar{display:flex;height:16px;background:var(--soft);border-radius:4px;overflow:hidden;margin-top:3px}.bar i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--mut)}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <header><div class="wrap"><div class="brand">
@@ -309,6 +313,30 @@ function process(L){const p=S[L],det=S.f.lossMethod==='detail';
  +(L==='B'?card('Quality gate for Process B',`<p class="mut">A lower steam figure counts only if the fabric still meets its limits. Set limits from your factory or buyer standard.</p>`+E.TESTS.map((t,i)=>`<div class="row">${sel(`q.${t}.status`,t,['Not tested','Pass','Fail','Not required'])}${txt(`q.${t}.limit`,'Acceptance limit')}${txt(`q.${t}.result`,'Result')}${txt(`q.${t}.method`,'Method or standard')}</div>`).join('')):'');
 }
 
+const p2=n=>String(n).padStart(2,'0');
+const stamp=(d=new Date())=>`${p2(d.getDate())}/${p2(d.getMonth()+1)}/${d.getFullYear()}, ${p2(d.getHours()%12||12)}:${p2(d.getMinutes())} ${d.getHours()<12?'AM':'PM'}`;
+/* charts: one spec drives both the screen and the PDF */
+const CA='#3a62a8',CB='#1c9a8f',C1='#3a62a8',C2='#1c9a8f',C3='#d98c1f',C4='#8a94a6';
+function charts(A,B,cur){
+ const ab=[['Process A',CA],['Process B',CB]],n=Math.max(A.rows.length,B.rows.length),stage=[];
+ for(let i=0;i<n;i++){[[A,'A',CA],[B,'B',CB]].forEach(([r,L,c])=>{const x=r.rows[i];if(x)stage.push({label:`${x.name} (${L})`,parts:[[x.steam,c]]});});}
+ const sum=(r,k)=>r.rows.reduce((t,x)=>t+x[k],0)/1000;
+ const energy=(r,L)=>({label:L,parts:[[sum(r,'water'),C1],[sum(r,'fabric'),C2],[sum(r,'machine'),C3],[sum(r,'losses'),C4]]});
+ const cost=(r,L)=>({label:L,parts:[[r.steamCost,C1],[r.chemCost,C3],[r.waterCost,C2]]});
+ return [{title:'Steam per batch',unit:'kg',legend:ab,rows:[{label:'Process A',parts:[[A.steam,CA]]},{label:'Process B',parts:[[B.steam,CB]]}]},
+ {title:'Steam by stage',unit:'kg per batch',legend:ab,rows:stage},
+ {title:'Where the energy goes',unit:'MJ per batch',legend:[['Water',C1],['Fabric',C2],['Machine',C3],['Losses',C4]],rows:[energy(A,'Process A'),energy(B,'Process B')]},
+ {title:'Included cost per batch',unit:cur,legend:[['Steam',C1],['Chemicals',C3],['Water',C2]],rows:[cost(A,'Process A'),cost(B,'Process B')]}];}
+function mcharts(r){const ab=[['Process A',CA],['Process B',CB]],each=[];
+ [['A',CA],['B',CB]].forEach(([L,c])=>S.m[L].batches.forEach((b,i)=>{const used=b.start!==''&&b.end!==''?b.end-b.start:+b.steam;each.push({label:`${b.label||'Batch '+(i+1)} (${L})`,parts:[[used/b.mass,c]]});}));
+ return [{title:'Measured specific steam',unit:'kg steam per kg fabric',digits:3,legend:ab,rows:[{label:'Process A',parts:[[r.A.specific,CA]]},{label:'Process B',parts:[[r.B.specific,CB]]}]},
+ {title:'Each metered batch',unit:'kg steam per kg fabric',digits:3,legend:ab,rows:each}];}
+const total=x=>x.parts.reduce((t,p)=>t+p[0],0);
+function chartHTML(c){const max=Math.max(...c.rows.map(total))||1,d=c.digits||0;
+ return card(`${esc(c.title)} <small>(${esc(c.unit)})</small>`,c.rows.map(x=>`<div class="bar-row"><div class="bar-label"><span>${esc(x.label)}</span><b>${nf(total(x),d)}</b></div><div class="bar" role="img" aria-label="${esc(x.label)} ${nf(total(x),d)}">${x.parts.map(([v,col],i)=>`<i style="width:${v/max*100}%;background:${col}" title="${esc(c.legend.length===x.parts.length?c.legend[i][0]+': ':'')}${nf(v,d)}"></i>`).join('')}</div>${x.parts.length>1?`<small>${x.parts.map(([v],i)=>`${c.legend[i][0]} ${nf(v,d)}`).join(' · ')}</small>`:''}</div>`).join('')
+ +`<div class="legend">${c.legend.map(([a,col])=>`<span><i style="background:${col}"></i>${a}</span>`).join('')}</div>`);}
+const chartGrid=list=>`<div class="charts">${list.map(chartHTML).join('')}</div>`;
+
 const diff=(a,b,d=0)=>{const x=a-b;return Math.abs(x)<1e-9?'no change':`${nf(Math.abs(x),d)} ${x>0?'saved':'extra'}`};
 function calc(){return {A:E.compute(S.f,S.A),B:E.compute(S.f,S.B),sc:E.scale(S.f)};}
 function summary(A,B,cur){const r=(n,a,b,d=0)=>[n,nf(a,d),nf(b,d),diff(a,b,d)];
@@ -327,7 +355,8 @@ function results(){
  const s=A.steam-B.steam,v=E.verdict(S.q),cur=esc(S.f.currency);
  return (S.example?'<div class="msg warn">EXAMPLE DATA. These are demonstration values, not factory data.</div>':'')+msgs({errors:[],warnings:[...new Set([...A.warnings,...B.warnings])]})
  +`<div class="msg ${v.code==='pass'?'ok':v.code==='fail'?'bad':'warn'}">${v.text}</div>`
- +card('Estimated theoretical steam reduction',`<div class="kpi">${nf(Math.abs(s))} kg ${s>=0?'saved':'extra'} per batch (${nf(Math.abs(s/A.steam*100),1)} %)</div><p class="mut">Saturation ${nf(A.st.Ts,1)} °C at ${nf(A.st.p,3)} bar(abs), steam ${nf(A.st.h,1)} kJ/kg</p>`)
+ +card('Estimated theoretical steam reduction',`<div class="kpi">${nf(Math.abs(s))} kg ${s>=0?'saved':'extra'} per batch (${nf(Math.abs(s/A.steam*100),1)} %)</div><p class="mut">Calculated ${stamp()}<br>Saturation ${nf(A.st.Ts,1)} °C at ${nf(A.st.p,3)} bar(abs), steam ${nf(A.st.h,1)} kJ/kg</p>`)
+ +chartGrid(charts(A,B,cur))
  +card('Summary per batch',table(['Result','Process A','Process B','A to B'],summary(A,B,cur)))
  +card('Change over time (A to B)',sc.errors.length?sc.errors.map(esc).join('<br>'):table(PH,periods(A,B,sc)))
  +['A','B'].map((L,i)=>{const r=[A,B][i];return card(`Stages: Process ${L}`,table(SH,stageRows(r))+(r.chems.length?table(['Chemical','Stage','kg per batch','Cost'],r.chems.map(c=>[esc(c.name),esc(c.stage),nf(c.kg,2),nf(c.cost,2)])):''))}).join('')
@@ -341,7 +370,7 @@ function calculator(){const names=['1. Factory data','2. Process A','3. Process 
 
 function mres(){const r=E.measured(S.m);if(r.errors.length)return msgs(r);const cur=esc(S.m.currency),{A,B}=r;
  const per=r.project?[['Per 100 kg fabric',100],['Per day',r.sc.daily],['Per month',r.sc.daily*r.sc.days],['Per year',r.sc.daily*r.sc.days*r.sc.months]]:[['Per 100 kg fabric',100]];
- return msgs(r)+card('Measured results',`<div class="kpi">${nf(Math.abs(r.saved),3)} kg steam per kg fabric ${r.saved>=0?'saved':'extra'} (${nf(Math.abs(r.pct),1)} %)</div>`+table(['Result','Process A','Process B'],[['Batches',A.n,B.n],['Specific steam, kg/kg (total ÷ total)',nf(A.specific,3),nf(B.specific,3)],['Mean of batches',nf(A.mean,3),nf(B.mean,3)],['Standard deviation',nf(A.sd,3),nf(B.sd,3)],['Range',`${nf(A.min,3)} to ${nf(A.max,3)}`,`${nf(B.min,3)} to ${nf(B.max,3)}`],['Water, L/kg',nf(A.water,2),nf(B.water,2)],[`Chemical cost per kg, ${cur}`,nf(A.chem,3),nf(B.chem,3)]]))
+ return msgs(r)+chartGrid(mcharts(r))+card('Measured results',`<div class="kpi">${nf(Math.abs(r.saved),3)} kg steam per kg fabric ${r.saved>=0?'saved':'extra'} (${nf(Math.abs(r.pct),1)} %)</div>`+table(['Result','Process A','Process B'],[['Batches',A.n,B.n],['Specific steam, kg/kg (total ÷ total)',nf(A.specific,3),nf(B.specific,3)],['Mean of batches',nf(A.mean,3),nf(B.mean,3)],['Standard deviation',nf(A.sd,3),nf(B.sd,3)],['Range',`${nf(A.min,3)} to ${nf(A.max,3)}`,`${nf(B.min,3)} to ${nf(B.max,3)}`],['Water, L/kg',nf(A.water,2),nf(B.water,2)],[`Chemical cost per kg, ${cur}`,nf(A.chem,3),nf(B.chem,3)]]))
  +card('Saving (A minus B; negative means extra)',table(['Period','Steam kg','Steam cost','Net cost','Energy MJ'],per.map(([n,k])=>[n,nf(r.saved*k),nf(r.steamSave*k),nf(r.net*k),nf(r.energy*k)]))+(r.project?'':'<p class="mut">Daily, monthly and annual projections are locked until both processes have 3 batches and all four conditions are confirmed.</p>'))
  +`<p class="mut">Three batches is a preliminary check, not proof of statistical reliability.</p>`+(dl?`<div class="row">${btn('mpdf','Download PDF report','','pri')}</div>`:'');}
 function measuredView(){const m=S.m;
@@ -391,27 +420,34 @@ function info(){const el=$('#steamInfo');if(!el)return;const e=[],s=E.steamState
 const clean=s=>String(s).replace(/CO₂/g,'CO2').replace(/Δ/g,'d').replace(/÷/g,'/').replace(/−/g,'-').replace(/→/g,'->').replace(/⁶/g,'^6').replace(/η/g,'eta').replace(/Σ/g,'sum ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/[^\x20-\x7e°²³·×±\n]/g,'?');
 function pdfDoc(title){const d=new jspdf.jsPDF({unit:'pt',format:'a4'});let y=40;
  const text=(t,size=10)=>{d.setFontSize(size);for(const l of d.splitTextToSize(clean(t),515)){if(y>800){d.addPage();y=40;}d.text(l,40,y);y+=size+4;}};
- const tbl=(h,r)=>{d.autoTable({startY:y,head:[h.map(clean)],body:r.map(x=>x.map(clean)),styles:{fontSize:8},headStyles:{fillColor:[11,110,120]},margin:{left:40,right:40}});y=d.lastAutoTable.finalY+18;};
- text('TextileSteam Pro',16);text(title,12);text(`Generated ${new Date().toLocaleString('en-GB')} · engine ${E.VERSION}`,8);return {d,text,tbl};}
+ const chart=c=>{const max=Math.max(...c.rows.map(total))||1,dg=c.digits||0,need=48+c.rows.length*18+c.rows.filter(r=>r.parts.length>1).length*12;if(y+need>800){d.addPage();y=40;}
+  d.setFontSize(11);d.setTextColor(20);d.text(clean(`${c.title} (${c.unit})`),40,y);y+=12;d.setFontSize(8);let x=40;
+  c.legend.forEach(([a,col])=>{d.setFillColor(col);d.rect(x,y-6,7,7,'F');d.text(clean(a),x+11,y);x+=26+d.getTextWidth(clean(a));});y+=10;
+  c.rows.forEach(r=>{d.text(clean(r.label).slice(0,34),40,y+8);let bx=200;r.parts.forEach(([v,col])=>{const w=v/max*285;if(w>0){d.setFillColor(col);d.rect(bx,y,w,11,'F');bx+=w;}});d.setTextColor(20);d.text(nf(total(r),dg),bx+5,y+8);y+=18;
+   if(r.parts.length>1){d.setTextColor(95);d.text(clean(r.parts.map(([v],i)=>`${c.legend[i][0]} ${nf(v,dg)}`).join('  ·  ')),200,y+1);d.setTextColor(20);y+=12;}});y+=16;};
+ const tbl=(h,r)=>{d.autoTable({startY:y,head:[h.map(clean)],body:r.map(x=>x.map(clean)),styles:{fontSize:8},headStyles:{fillColor:[11,110,120]},margin:{left:40,right:40,top:40,bottom:45}});y=d.lastAutoTable.finalY+18;};
+ d.setFontSize(20);d.setFont('helvetica','bold');d.text('TextileSteam Pro',d.internal.pageSize.getWidth()/2,y+4,{align:'center'});d.setFont('helvetica','normal');y+=30;text(title,12);text(`Date: ${stamp()}`,11);text(`Engine ${E.VERSION}`,8);y+=6;const finish=()=>{const W=d.internal.pageSize.getWidth(),H=d.internal.pageSize.getHeight(),n=d.getNumberOfPages();for(let i=1;i<=n;i++){d.setPage(i);d.setFontSize(9);d.setTextColor(95);d.text(`Page ${i}`,W-40,H-20,{align:'right'});}return d.output('blob');};
+ return {d,text,tbl,chart,finish};}
 async function give(filename,data){try{await dl.save({filename,data});note='';}catch(e){note='The file was not saved. '+(e?.message||'');render();}}
 function pdf(){const {A,B,sc}=calc();if(A.errors.length||B.errors.length)return;const p=pdfDoc('Theoretical comparison report (calculated estimates, not meter readings)');
  if(S.example)p.text('EXAMPLE DATA: demonstration values, not factory data.',11);
  p.text(E.verdict(S.q).text,11);[...new Set([...A.warnings,...B.warnings])].forEach(w=>p.text('Warning: '+w));
- p.tbl(['Result','Process A','Process B','A to B'],summary(A,B,S.f.currency));if(!sc.errors.length)p.tbl(PH,periods(A,B,sc));
+ p.tbl(['Result','Process A','Process B','A to B'],summary(A,B,S.f.currency));if(!sc.errors.length)p.tbl(PH,periods(A,B,sc));charts(A,B,S.f.currency).forEach(p.chart);
  p.tbl(['Factory input','Value'],Object.entries(S.f).map(([k,v])=>[k,k==='fibres'?v.map(x=>`${x.type} ${x.share}%`).join(', '):v]));
  for(const L of['A','B']){const P=S[L],r=L==='A'?A:B;p.text(`Process ${L}: ${P.name} (${P.basis}) ${P.note}`,11);
   p.tbl(['Stage','Volume','Fill °C','Free hot','Target °C','Min','Cycles','Cool to','Loss %','Hold kW'],P.stages.map(s=>[s.name,s.volMode==='lr'?'1:'+s.lr:s.litres+' L',s.fill,s.free?'yes':'no',s.target,s.time,s.cycles,s.cool,S.f.lossMethod==='detail'?s.loss:'unused',S.f.lossMethod==='detail'?s.hold:'unused']));
   p.tbl(SH,stageRows(r));if(r.chems.length)p.tbl(['Stage','Chemical','Dosage','Price','kg','Cost'],r.chems.map(c=>[c.stage,c.name,`${c.dose} ${c.unit}`,c.price,nf(c.kg,2),nf(c.cost,2)]));}
  p.tbl(['Quality test','Status','Limit','Result','Method'],E.TESTS.map(t=>{const q=S.q[t]||{};return [t,q.status||'Not tested',q.limit||'',q.result||'',q.method||'']}));
- p.text('Method',11);FORMULAS.forEach(([a,b])=>p.text(`${a}: ${b}`,8));give('textilesteam-theoretical-report.pdf',p.d.output('blob'));}
+ give('textilesteam-theoretical-report.pdf',p.finish());}
 function mpdf(){const r=E.measured(S.m);if(r.errors.length)return;const p=pdfDoc('Steam comparison report (actual measurement mode)');const {A,B}=r;
  r.warnings.forEach(w=>p.text('Warning: '+w,11));
  p.text(`Measured saving: ${nf(r.saved,3)} kg steam per kg fabric (${nf(r.pct,1)} %). Negative means extra.`,12);
+ mcharts(r).forEach(p.chart);
  p.tbl(['Result','Process A','Process B'],[['Batches',A.n,B.n],['Specific steam kg/kg',nf(A.specific,3),nf(B.specific,3)],['Std. dev.',nf(A.sd,3),nf(B.sd,3)],['Min',nf(A.min,3),nf(B.min,3)],['Max',nf(A.max,3),nf(B.max,3)]]);
  if(r.project)p.tbl(['Period','Steam saved kg','Net cost saved'],[['Per day',r.sc.daily],['Per month',r.sc.daily*r.sc.days],['Per year',r.sc.daily*r.sc.days*r.sc.months]].map(([n,k])=>[n,nf(r.saved*k),nf(r.net*k)]));
  p.tbl(['Input','Value'],Object.entries(S.m).filter(([k])=>!['A','B','same'].includes(k)).concat([['Confirmed same',Object.keys(S.m.same).filter(k=>S.m.same[k]).join(', ')]]));
  for(const L of['A','B'])p.tbl([`Process ${L}: ${S.m[L].name}`,'Fabric kg','Start','End','Steam kg','Water L'],S.m[L].batches.map(b=>[b.label,b.mass,b.start,b.end,b.start!==''?nf(b.end-b.start,1):b.steam,b.water]));
- give('textilesteam-measured-report.pdf',p.d.output('blob'));}
+ give('textilesteam-measured-report.pdf',p.finish());}
 
 let armed='';
 function confirmTwice(k){if(armed===k){armed='';note='';return true;}armed=k;note='Press the same button again to confirm.';return false;}
@@ -436,7 +472,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
  else if(a==='delChem')st[i].chems.splice(j,1);
  else if(a==='addBatch')S.m[L].batches.push(batch());
  else if(a==='delBatch')S.m[L].batches.splice(i,1);
- else if(a==='saveScen'){const {A,B,sc}=calc();if(!A.errors.length&&!B.errors.length){scen.push({name:`Scenario ${scen.length+1}`,at:new Date().toLocaleString('en-GB'),version:E.VERSION,S:clone(S),result:{a:A.steam,b:B.steam,annual:sc.errors.length?null:(A.total-B.total)*sc.daily/A.mf*sc.days*sc.months,q:E.verdict(S.q).code}});note='Scenario saved.';}}
+ else if(a==='saveScen'){const {A,B,sc}=calc();if(!A.errors.length&&!B.errors.length){scen.push({name:`Scenario ${scen.length+1}`,at:stamp(),version:E.VERSION,S:clone(S),result:{a:A.steam,b:B.steam,annual:sc.errors.length?null:(A.total-B.total)*sc.daily/A.mf*sc.days*sc.months,q:E.verdict(S.q).code}});note='Scenario saved.';}}
  else if(a==='openScen'){const x=clone(scen[i].S);if(valid(x)){S=x;view='calculator';tab=3;shown=true;}}
  else if(a==='dupScen')scen.push({...clone(scen[i]),name:scen[i].name+' copy'});
  else if(a==='delScen'){if(confirmTwice(a+i))scen.splice(i,1);}
